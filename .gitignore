@@ -1,6 +1,10 @@
 # Node Portable runtime
 .node_bin
 
+# Local file database fallback and Vercel configs
+.local_db.json
+.vercel
+
 # Logs
 logs
 *.log

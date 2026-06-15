@@ -6,35 +6,6 @@ import Habits from './components/Habits';
 import Analytics from './components/Analytics';
 import { LogOut, LayoutDashboard, CheckSquare, Calendar, BarChart2 } from 'lucide-react';
 
-const MOCK_DATA = {
-  firdaus: {
-    tasks: [
-      { id: 't1', title: 'Review morning metrics', priority: 'high', category: 'Work', completed: true, dateCreated: new Date().toISOString() },
-      { id: 't2', title: 'Plan weekly roadmap sprint', priority: 'medium', category: 'Work', completed: false, dateCreated: new Date().toISOString() },
-      { id: 't3', title: 'Gym leg day session', priority: 'high', category: 'Health', completed: false, dateCreated: new Date().toISOString() },
-      { id: 't4', title: 'Pay credit card dues', priority: 'low', category: 'Finance', completed: false, dateCreated: new Date().toISOString() }
-    ],
-    habits: [
-      { id: 'h1', name: 'Drink 3L Water', frequency: 7, emoji: '💧', history: [true, true, true, false, false, false, false], dateCreated: new Date().toISOString() },
-      { id: 'h2', name: 'Cardio Run', frequency: 4, emoji: '🏃‍♂️', history: [true, false, true, false, false, false, false], dateCreated: new Date().toISOString() },
-      { id: 'h3', name: 'Read Technology Blog', frequency: 5, emoji: '📚', history: [true, true, false, false, false, false, false], dateCreated: new Date().toISOString() }
-    ]
-  },
-  amelia: {
-    tasks: [
-      { id: 't1', title: 'Refactor UI dashboard components', priority: 'high', category: 'Work', completed: true, dateCreated: new Date().toISOString() },
-      { id: 't2', title: 'Schedule sync with marketing', priority: 'low', category: 'Work', completed: false, dateCreated: new Date().toISOString() },
-      { id: 't3', title: 'Prepare fresh salad prep', priority: 'medium', category: 'Health', completed: true, dateCreated: new Date().toISOString() },
-      { id: 't4', title: 'Review monthly balance sheet', priority: 'high', category: 'Finance', completed: false, dateCreated: new Date().toISOString() }
-    ],
-    habits: [
-      { id: 'h1', name: 'Morning Yoga', frequency: 5, emoji: '🧘', history: [true, true, false, true, false, false, false], dateCreated: new Date().toISOString() },
-      { id: 'h2', name: 'Eat 2 Portions Fruits', frequency: 6, emoji: '🍎', history: [true, true, true, false, false, false, false], dateCreated: new Date().toISOString() },
-      { id: 'h3', name: 'Meditation Session', frequency: 7, emoji: '🧠', history: [true, false, true, false, false, false, false], dateCreated: new Date().toISOString() }
-    ]
-  }
-};
-
 export default function App() {
   const [user, setUser] = useState(() => {
     return localStorage.getItem('aura_tracker_current_user') || null;
@@ -42,8 +13,9 @@ export default function App() {
   const [tab, setTab] = useState('dashboard');
   const [tasks, setTasks] = useState([]);
   const [habits, setHabits] = useState([]);
+  const [loading, setLoading] = useState(false);
 
-  // Load user data when user changes
+  // Load user data from Serverless Database API when user changes
   useEffect(() => {
     if (!user) {
       setTasks([]);
@@ -51,42 +23,99 @@ export default function App() {
       return;
     }
 
-    const savedTasks = localStorage.getItem(`aura_${user}_tasks`);
-    const savedHabits = localStorage.getItem(`aura_${user}_habits`);
+    const fetchData = async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/data?user=${encodeURIComponent(user)}`);
+        if (res.ok) {
+          const data = await res.json();
+          setTasks(data.tasks || []);
+          setHabits(data.habits || []);
+        } else {
+          console.error('Error fetching data from API:', res.statusText);
+        }
+      } catch (err) {
+        console.error('Failed to connect to database API:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
 
-    if (savedTasks) {
-      setTasks(JSON.parse(savedTasks));
-    } else {
-      // Seed with mock data
-      const defaultTasks = MOCK_DATA[user]?.tasks || [];
-      setTasks(defaultTasks);
-      localStorage.setItem(`aura_${user}_tasks`, JSON.stringify(defaultTasks));
-    }
-
-    if (savedHabits) {
-      setHabits(JSON.parse(savedHabits));
-    } else {
-      // Seed with mock data
-      const defaultHabits = MOCK_DATA[user]?.habits || [];
-      setHabits(defaultHabits);
-      localStorage.setItem(`aura_${user}_habits`, JSON.stringify(defaultHabits));
-    }
+    fetchData();
   }, [user]);
 
-  // Sync tasks to localStorage
-  const syncTasks = (newTasks) => {
-    setTasks(newTasks);
-    if (user) {
-      localStorage.setItem(`aura_${user}_tasks`, JSON.stringify(newTasks));
+  // Unified save function to persist data to the serverless DB
+  const saveToDatabase = async (updatedTasks, updatedHabits) => {
+    if (!user) return;
+    try {
+      await fetch(`/api/data?user=${encodeURIComponent(user)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ tasks: updatedTasks, habits: updatedHabits }),
+      });
+    } catch (err) {
+      console.error('Error saving data to database API:', err);
     }
   };
 
-  // Sync habits to localStorage
-  const syncHabits = (newHabits) => {
+  // Task Actions
+  const addTask = (taskData) => {
+    const newTask = {
+      ...taskData,
+      id: 'task_' + Math.random().toString(36).substr(2, 9)
+    };
+    const newTasks = [newTask, ...tasks];
+    setTasks(newTasks);
+    saveToDatabase(newTasks, habits);
+  };
+
+  const deleteTask = (id) => {
+    const newTasks = tasks.filter(t => t.id !== id);
+    setTasks(newTasks);
+    saveToDatabase(newTasks, habits);
+  };
+
+  const toggleTaskCompletion = (id) => {
+    const newTasks = tasks.map(t => {
+      if (t.id === id) {
+        return { ...t, completed: !t.completed };
+      }
+      return t;
+    });
+    setTasks(newTasks);
+    saveToDatabase(newTasks, habits);
+  };
+
+  // Habit Actions
+  const addHabit = (habitData) => {
+    const newHabit = {
+      ...habitData,
+      id: 'habit_' + Math.random().toString(36).substr(2, 9)
+    };
+    const newHabits = [newHabit, ...habits];
     setHabits(newHabits);
-    if (user) {
-      localStorage.setItem(`aura_${user}_habits`, JSON.stringify(newHabits));
-    }
+    saveToDatabase(tasks, newHabits);
+  };
+
+  const deleteHabit = (id) => {
+    const newHabits = habits.filter(h => h.id !== id);
+    setHabits(newHabits);
+    saveToDatabase(tasks, newHabits);
+  };
+
+  const toggleHabitDay = (habitId, dayIndex) => {
+    const newHabits = habits.map(h => {
+      if (h.id === habitId) {
+        const newHistory = [...h.history];
+        newHistory[dayIndex] = !newHistory[dayIndex];
+        return { ...h, history: newHistory };
+      }
+      return h;
+    });
+    setHabits(newHabits);
+    saveToDatabase(tasks, newHabits);
   };
 
   // Login handler
@@ -100,52 +129,6 @@ export default function App() {
   const handleLogout = () => {
     setUser(null);
     localStorage.removeItem('aura_tracker_current_user');
-  };
-
-  // Task Actions
-  const addTask = (taskData) => {
-    const newTask = {
-      ...taskData,
-      id: 'task_' + Math.random().toString(36).substr(2, 9)
-    };
-    syncTasks([newTask, ...tasks]);
-  };
-
-  const deleteTask = (id) => {
-    syncTasks(tasks.filter(t => t.id !== id));
-  };
-
-  const toggleTaskCompletion = (id) => {
-    syncTasks(tasks.map(t => {
-      if (t.id === id) {
-        return { ...t, completed: !t.completed };
-      }
-      return t;
-    }));
-  };
-
-  // Habit Actions
-  const addHabit = (habitData) => {
-    const newHabit = {
-      ...habitData,
-      id: 'habit_' + Math.random().toString(36).substr(2, 9)
-    };
-    syncHabits([newHabit, ...habits]);
-  };
-
-  const deleteHabit = (id) => {
-    syncHabits(habits.filter(h => h.id !== id));
-  };
-
-  const toggleHabitDay = (habitId, dayIndex) => {
-    syncHabits(habits.map(h => {
-      if (h.id === habitId) {
-        const newHistory = [...h.history];
-        newHistory[dayIndex] = !newHistory[dayIndex];
-        return { ...h, history: newHistory };
-      }
-      return h;
-    }));
   };
 
   if (!user) {
@@ -278,7 +261,34 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="main-content">
+      <main className="main-content" style={{ position: 'relative' }}>
+        {loading && (
+          <div className="flex-center" style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: '100%',
+            minHeight: '400px',
+            background: 'rgba(8, 11, 17, 0.7)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 10,
+            borderRadius: 'var(--radius-lg)'
+          }}>
+            <div className="flex-center" style={{ flexDirection: 'column', gap: '1rem' }}>
+              <span className="spinner" style={{
+                width: '36px',
+                height: '36px',
+                border: '3px solid rgba(255, 255, 255, 0.1)',
+                borderTopColor: 'var(--primary)',
+                borderRadius: '50%',
+                animation: 'spin 0.8s linear infinite'
+              }}></span>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', fontWeight: 500 }}>Syncing Database...</p>
+            </div>
+          </div>
+        )}
+
         {tab === 'dashboard' && (
           <Dashboard 
             tasks={tasks} 
@@ -314,8 +324,14 @@ export default function App() {
 
       {/* Footer */}
       <footer style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.8rem', borderTop: '1px solid rgba(255, 255, 255, 0.03)' }}>
-        © {new Date().getFullYear()} Aura Tracker. Designed for Firdaus & Amelia.
+        © {new Date().getFullYear()} Aura Tracker. Powered by Vercel KV.
       </footer>
+
+      <style>{`
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
     </div>
   );
 }
