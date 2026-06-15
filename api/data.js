@@ -1,10 +1,9 @@
-import { kv } from '@vercel/kv';
+import { put, list } from '@vercel/blob';
 import fs from 'fs';
-import path from 'path';
 
-// Helper to determine if Vercel KV environment variables are configured
-const isKvConfigured = () => {
-  return !!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN);
+// Helper to determine if Vercel Blob token is configured
+const isBlobConfigured = () => {
+  return !!process.env.BLOB_READ_WRITE_TOKEN;
 };
 
 // File database helper for local fallback development
@@ -63,20 +62,41 @@ export default async function handler(req, res) {
   }
 
   const normalizedUser = user.trim().toLowerCase();
+  const filename = `aura_tracker_${normalizedUser}.json`;
 
   // Route: GET
   if (req.method === 'GET') {
-    if (isKvConfigured()) {
+    if (isBlobConfigured()) {
       try {
-        const rawData = await kv.get(`aura_tracker_user_${normalizedUser}`);
-        const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-        return res.status(200).json(data || { tasks: [], habits: [] });
+        // List blobs matching the user prefix
+        const { blobs } = await list({
+          prefix: filename,
+          token: process.env.BLOB_READ_WRITE_TOKEN
+        });
+
+        if (blobs && blobs.length > 0) {
+          // Sort to ensure we get the latest uploaded blob
+          blobs.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
+          const latestBlob = blobs[0];
+
+          // Fetch the JSON contents of the blob
+          const blobResponse = await fetch(latestBlob.url);
+          if (blobResponse.ok) {
+            const data = await blobResponse.json();
+            return res.status(200).json(data || { tasks: [], habits: [] });
+          } else {
+            throw new Error(`Failed to fetch blob file content: ${blobResponse.statusText}`);
+          }
+        } else {
+          // No file found, return empty data
+          return res.status(200).json({ tasks: [], habits: [] });
+        }
       } catch (err) {
-        console.error('Vercel KV GET error:', err);
+        console.error('Vercel Blob GET error:', err);
         return res.status(500).json({ 
-          error: 'Failed to fetch data from Vercel KV database', 
+          error: 'Failed to fetch data from Vercel Blob storage', 
           details: err.message,
-          env: { hasUrl: !!process.env.KV_REST_API_URL, hasToken: !!process.env.KV_REST_API_TOKEN }
+          env: { hasToken: !!process.env.BLOB_READ_WRITE_TOKEN }
         });
       }
     } else {
@@ -96,16 +116,23 @@ export default async function handler(req, res) {
 
     const payload = { tasks, habits, lastUpdated: new Date().toISOString() };
 
-    if (isKvConfigured()) {
+    if (isBlobConfigured()) {
       try {
-        await kv.set(`aura_tracker_user_${normalizedUser}`, JSON.stringify(payload));
-        return res.status(200).json({ success: true, storage: 'vercel-kv' });
+        // Write the JSON string to Vercel Blob store
+        const blob = await put(filename, JSON.stringify(payload), {
+          access: 'public',
+          addRandomSuffix: false,
+          contentType: 'application/json',
+          token: process.env.BLOB_READ_WRITE_TOKEN
+        });
+
+        return res.status(200).json({ success: true, storage: 'vercel-blob', url: blob.url });
       } catch (err) {
-        console.error('Vercel KV SET error:', err);
+        console.error('Vercel Blob PUT error:', err);
         return res.status(500).json({ 
-          error: 'Failed to write data to Vercel KV database', 
+          error: 'Failed to write data to Vercel Blob storage', 
           details: err.message,
-          env: { hasUrl: !!process.env.KV_REST_API_URL, hasToken: !!process.env.KV_REST_API_TOKEN }
+          env: { hasToken: !!process.env.BLOB_READ_WRITE_TOKEN }
         });
       }
     } else {
@@ -116,7 +143,7 @@ export default async function handler(req, res) {
       } else {
         return res.status(500).json({ 
           error: 'Failed to write data to local disk fallback',
-          details: 'Write operation failed. Note: filesystem is read-only on production Vercel environments; verify Vercel KV settings are linked.'
+          details: 'Write operation failed. Note: filesystem is read-only on production Vercel environments; verify Vercel Blob token is linked.'
         });
       }
     }
